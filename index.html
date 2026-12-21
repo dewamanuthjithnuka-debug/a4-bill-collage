@@ -62,6 +62,8 @@
     .btn-upload { background: #2563eb; color: #fff; }
     .btn-upload:hover { background: #1d4ed8; }
     .btn-upload:disabled { opacity: 0.6; cursor: not-allowed; }
+    .btn-clear { background: #e5e7eb; color: #111827; }
+    .btn-clear:hover { background: #d1d5db; }
 
     #status {
       max-width: 960px;
@@ -189,9 +191,10 @@
 
     <button class="btn-upload" id="uploadBtn" onclick="uploadSelected()">Upload to Supabase</button>
     <button class="btn-primary" onclick="window.print()">Print / Save PDF</button>
+    <button class="btn-clear" onclick="clearScreen()">Clear Screen</button>
   </div>
 
-  <div id="status">Loading saved bills...</div>
+  <div id="status">Ready. Select images to upload.</div>
 
   <div id="preview"></div>
 
@@ -212,27 +215,6 @@
 
     prefixInput.addEventListener("input", renderPages);
     layoutSelect.addEventListener("change", renderPages);
-
-    async function loadBills() {
-      const { data, error } = await sb
-        .from("bills")
-        .select("*")
-        .order("bill_number", { ascending: true })
-        .order("id", { ascending: true });
-
-      if (error) {
-        statusEl.textContent = "Error loading bills: " + error.message;
-        return;
-      }
-
-      bills = data || [];
-      if (bills.length > 0) {
-        const maxNum = Math.max(...bills.map((b) => b.bill_number));
-        startNumInput.value = maxNum + 1;
-      }
-      statusEl.textContent = `Loaded ${bills.length} saved bill(s).`;
-      renderPages();
-    }
 
     async function uploadSelected() {
       const files = Array.from(fileInput.files).sort((a, b) =>
@@ -264,24 +246,31 @@
 
         const { data: pubData } = sb.storage.from("bills").getPublicUrl(filePath);
 
-        const { error: dbErr } = await sb.from("bills").insert({
-          bill_number: nextNum,
-          image_url: pubData.publicUrl,
-          file_path: filePath,
-        });
+        const { data: inserted, error: dbErr } = await sb
+          .from("bills")
+          .insert({
+            bill_number: nextNum,
+            image_url: pubData.publicUrl,
+            file_path: filePath,
+          })
+          .select()
+          .single();
 
         if (dbErr) {
           statusEl.textContent = `Database error on ${file.name}: ${dbErr.message}`;
           break;
         }
 
+        bills.push(inserted);
         nextNum++;
         uploaded++;
       }
 
+      startNumInput.value = nextNum;
       fileInput.value = "";
       uploadBtn.disabled = false;
-      await loadBills();
+      statusEl.textContent = `Uploaded ${uploaded} bill(s). Refreshing the page clears the screen.`;
+      renderPages();
     }
 
     async function deleteBill(id, filePath) {
@@ -295,7 +284,17 @@
         statusEl.textContent = "Delete error: " + error.message;
         return;
       }
-      await loadBills();
+
+      bills = bills.filter((b) => b.id !== id);
+      statusEl.textContent = "Deleted.";
+      renderPages();
+    }
+
+    function clearScreen() {
+      bills = [];
+      fileInput.value = "";
+      statusEl.textContent = "Screen cleared (saved bills remain in Supabase).";
+      renderPages();
     }
 
     function renderPages() {
@@ -303,7 +302,7 @@
 
       if (bills.length === 0) {
         preview.innerHTML =
-          '<p class="empty-hint">No bills saved yet. Select images and click "Upload to Supabase".</p>';
+          '<p class="empty-hint">Select images and click "Upload to Supabase" to build your A4 collage.</p>';
         return;
       }
 
@@ -361,7 +360,7 @@
       }
     }
 
-    loadBills();
+    renderPages();
   </script>
 </body>
 </html>
