@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>A4 4x4 Bill Collage</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f3f4f6;
+      color: #111827;
+      padding: 20px;
+    }
+
+    .controls {
+      max-width: 960px;
+      margin: 0 auto 20px;
+      background: #fff;
+      padding: 16px 20px;
+      border-radius: 10px;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      align-items: flex-end;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .field input[type="text"],
+    .field input[type="number"],
+    .field select {
+      padding: 8px 10px;
+      border: 1px solid #d1d5db;
+      border-radius: 6px;
+      font-size: 14px;
+      width: 140px;
+    }
+
+    .field input[type="file"] { font-size: 13px; }
+
+    button {
+      padding: 9px 16px;
+      border: none;
+      border-radius: 6px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .btn-primary { background: #111827; color: #fff; }
+    .btn-primary:hover { background: #374151; }
+    .btn-upload { background: #2563eb; color: #fff; }
+    .btn-upload:hover { background: #1d4ed8; }
+    .btn-upload:disabled { opacity: 0.6; cursor: not-allowed; }
+
+    #status {
+      max-width: 960px;
+      margin: 0 auto 14px;
+      font-size: 13px;
+      color: #4b5563;
+      min-height: 18px;
+    }
+
+    #preview {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 24px;
+    }
+
+    .a4-page {
+      width: 210mm;
+      height: 297mm;
+      background: #fff;
+      padding: 5mm;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+      display: grid;
+      grid-template-columns: repeat(var(--cols, 4), 1fr);
+      grid-template-rows: repeat(var(--rows, 4), 1fr);
+      border: 1px solid #222;
+      page-break-after: always;
+    }
+
+    .cell {
+      border: 1px solid #222;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      padding: 2mm 1.8mm 1.5mm;
+      background: #fff;
+      position: relative;
+    }
+
+    .cell-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 1.5mm;
+      flex-shrink: 0;
+    }
+
+    .cell-title {
+      font-size: 9.5pt;
+      font-weight: 600;
+      color: #111;
+      line-height: 1.2;
+    }
+
+    .btn-del {
+      background: #ef4444;
+      color: #fff;
+      border: none;
+      border-radius: 4px;
+      font-size: 10px;
+      padding: 1px 5px;
+      cursor: pointer;
+      line-height: 1.4;
+    }
+
+    .cell-img-wrap {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    .cell-img-wrap img {
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+      display: block;
+    }
+
+    .empty-hint {
+      color: #6b7280;
+      font-size: 14px;
+      text-align: center;
+      margin-top: 40px;
+    }
+
+    @page { size: A4 portrait; margin: 0; }
+
+    @media print {
+      body { background: #fff; padding: 0; }
+      .controls, #status, .empty-hint, .btn-del { display: none !important; }
+      #preview { gap: 0; }
+      .a4-page { box-shadow: none; margin: 0; border: none; }
+    }
+  </style>
+</head>
+<body>
+
+  <div class="controls">
+    <div class="field">
+      <label for="fileInput">Select Bill Images</label>
+      <input type="file" id="fileInput" accept="image/*" multiple />
+    </div>
+
+    <div class="field">
+      <label for="prefixInput">Label Prefix</label>
+      <input type="text" id="prefixInput" value="Bill No. – " />
+    </div>
+
+    <div class="field">
+      <label for="startNum">Next Bill No.</label>
+      <input type="number" id="startNum" value="1" min="0" />
+    </div>
+
+    <div class="field">
+      <label for="layoutSelect">Grid Layout</label>
+      <select id="layoutSelect">
+        <option value="4x4" selected>4 × 4 (16 / page)</option>
+        <option value="3x3">3 × 3 (9 / page)</option>
+        <option value="2x3">2 × 3 (6 / page)</option>
+      </select>
+    </div>
+
+    <button class="btn-upload" id="uploadBtn" onclick="uploadSelected()">Upload to Supabase</button>
+    <button class="btn-primary" onclick="window.print()">Print / Save PDF</button>
+  </div>
+
+  <div id="status">Loading saved bills...</div>
+
+  <div id="preview"></div>
+
+  <script>
+    const SUPABASE_URL = "https://hghincfuimqzgvtwaass.supabase.co";
+    const SUPABASE_ANON_KEY = "sb_publishable_idWwDBViWtjzkbZCN8y_-g_OxZahiM0";
+    const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    const fileInput = document.getElementById("fileInput");
+    const prefixInput = document.getElementById("prefixInput");
+    const startNumInput = document.getElementById("startNum");
+    const layoutSelect = document.getElementById("layoutSelect");
+    const uploadBtn = document.getElementById("uploadBtn");
+    const statusEl = document.getElementById("status");
+    const preview = document.getElementById("preview");
+
+    let bills = [];
+
+    prefixInput.addEventListener("input", renderPages);
+    layoutSelect.addEventListener("change", renderPages);
+
+    async function loadBills() {
+      const { data, error } = await sb
+        .from("bills")
+        .select("*")
+        .order("bill_number", { ascending: true })
+        .order("id", { ascending: true });
+
+      if (error) {
+        statusEl.textContent = "Error loading bills: " + error.message;
+        return;
+      }
+
+      bills = data || [];
+      if (bills.length > 0) {
+        const maxNum = Math.max(...bills.map((b) => b.bill_number));
+        startNumInput.value = maxNum + 1;
+      }
+      statusEl.textContent = `Loaded ${bills.length} saved bill(s).`;
+      renderPages();
+    }
+
+    async function uploadSelected() {
+      const files = Array.from(fileInput.files).sort((a, b) =>
+        a.name.localeCompare(b.name, undefined, { numeric: true })
+      );
+
+      if (files.length === 0) {
+        statusEl.textContent = "Select one or more images first.";
+        return;
+      }
+
+      uploadBtn.disabled = true;
+      let nextNum = parseInt(startNumInput.value, 10) || 1;
+      let uploaded = 0;
+
+      for (const file of files) {
+        statusEl.textContent = `Uploading ${uploaded + 1} of ${files.length}...`;
+        const ext = (file.name.split(".").pop() || "png").toLowerCase();
+        const filePath = `${Date.now()}_${nextNum}.${ext}`;
+
+        const { error: storageErr } = await sb.storage
+          .from("bills")
+          .upload(filePath, file, { contentType: file.type, upsert: false });
+
+        if (storageErr) {
+          statusEl.textContent = `Upload failed on ${file.name}: ${storageErr.message}`;
+          break;
+        }
+
+        const { data: pubData } = sb.storage.from("bills").getPublicUrl(filePath);
+
+        const { error: dbErr } = await sb.from("bills").insert({
+          bill_number: nextNum,
+          image_url: pubData.publicUrl,
+          file_path: filePath,
+        });
+
+        if (dbErr) {
+          statusEl.textContent = `Database error on ${file.name}: ${dbErr.message}`;
+          break;
+        }
+
+        nextNum++;
+        uploaded++;
+      }
+
+      fileInput.value = "";
+      uploadBtn.disabled = false;
+      await loadBills();
+    }
+
+    async function deleteBill(id, filePath) {
+      if (!confirm("Delete this bill from Supabase?")) return;
+      statusEl.textContent = "Deleting...";
+
+      await sb.storage.from("bills").remove([filePath]);
+      const { error } = await sb.from("bills").delete().eq("id", id);
+
+      if (error) {
+        statusEl.textContent = "Delete error: " + error.message;
+        return;
+      }
+      await loadBills();
+    }
+
+    function renderPages() {
+      preview.innerHTML = "";
+
+      if (bills.length === 0) {
+        preview.innerHTML =
+          '<p class="empty-hint">No bills saved yet. Select images and click "Upload to Supabase".</p>';
+        return;
+      }
+
+      const [cols, rows] = layoutSelect.value.split("x").map(Number);
+      const perPage = cols * rows;
+      const prefix = prefixInput.value;
+      const totalPages = Math.ceil(bills.length / perPage);
+
+      for (let p = 0; p < totalPages; p++) {
+        const page = document.createElement("div");
+        page.className = "a4-page";
+        page.style.setProperty("--cols", cols);
+        page.style.setProperty("--rows", rows);
+
+        for (let i = 0; i < perPage; i++) {
+          const bill = bills[p * perPage + i];
+          const cell = document.createElement("div");
+          cell.className = "cell";
+
+          if (bill) {
+            const numStr = String(bill.bill_number).padStart(2, "0");
+
+            const header = document.createElement("div");
+            header.className = "cell-header";
+
+            const title = document.createElement("div");
+            title.className = "cell-title";
+            title.textContent = `${prefix}${numStr}`;
+
+            const delBtn = document.createElement("button");
+            delBtn.className = "btn-del";
+            delBtn.textContent = "×";
+            delBtn.title = "Delete bill";
+            delBtn.onclick = () => deleteBill(bill.id, bill.file_path);
+
+            header.appendChild(title);
+            header.appendChild(delBtn);
+
+            const imgWrap = document.createElement("div");
+            imgWrap.className = "cell-img-wrap";
+
+            const img = document.createElement("img");
+            img.src = bill.image_url;
+            img.alt = `Bill ${numStr}`;
+
+            imgWrap.appendChild(img);
+            cell.appendChild(header);
+            cell.appendChild(imgWrap);
+          }
+
+          page.appendChild(cell);
+        }
+
+        preview.appendChild(page);
+      }
+    }
+
+    loadBills();
+  </script>
+</body>
+</html>
